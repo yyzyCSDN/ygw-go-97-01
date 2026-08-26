@@ -246,14 +246,20 @@ func (s *Service) EmergencyStop(id string) error {
 	if _, ok := s.store.Get(id); !ok {
 		return model.BeltNotFound(id)
 	}
-	_ = s.driver.Stop(id)
-	_ = s.store.Update(id, func(cur *model.BeltStatus) error {
+	// 物理急停必须真正下发成功后才能标记为已急停：若驱动停止失败却仍置为 stopped，
+	// 集控画面会谎报已急停，而皮带实际还在转，值班员既无法察觉失败也无法重新下发。
+	if err := s.driver.Stop(id); err != nil {
+		return fmt.Errorf("emergency stop belt %s: %w", id, err)
+	}
+	if err := s.store.Update(id, func(cur *model.BeltStatus) error {
 		cur.State = model.BeltStopped
 		cur.Tripped = true
 		cur.Speed = 0
 		cur.Seq++
 		return nil
-	})
+	}); err != nil {
+		return err
+	}
 	s.publishState(id, "stopped")
 	return nil
 }

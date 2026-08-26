@@ -204,13 +204,27 @@ func (d *Dispatcher) resetState() {
 }
 
 func (d *Dispatcher) EmergencyStop(ids []string) error {
+	// 沿线急停必须反映真实动作：逐条下发，任一条停止失败都要把失败带回去，
+	// 只在本次请求的所有皮带都真实停止成功后才标记全线已急停，避免动作失败却显示已急停；
+	// 失败时不清除已停止皮带的现场，值班员可据此重新下发急停。
+	var failed []string
+	stopped := 0
 	for _, id := range ids {
-		_ = d.belts.EmergencyStop(id)
+		if err := d.belts.EmergencyStop(id); err != nil {
+			failed = append(failed, id+": "+err.Error())
+			continue
+		}
+		stopped++
 	}
 	d.mu.Lock()
-	d.stoppedLine = true
-	d.state = model.SeqFlush
+	if len(failed) == 0 && stopped == len(ids) {
+		d.stoppedLine = true
+		d.state = model.SeqFlush
+	}
 	d.mu.Unlock()
+	if len(failed) > 0 {
+		return fmt.Errorf("emergency stop failed for %d belt(s): %s", len(failed), strings.Join(failed, "; "))
+	}
 	return nil
 }
 
