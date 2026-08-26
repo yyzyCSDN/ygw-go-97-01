@@ -105,7 +105,16 @@ func (d *Dispatcher) Dispatch(plan *Plan) error {
 	d.mu.Unlock()
 	d.bus.Publish(event.Event{Kind: event.KindSeqDispatch, Action: "start", Detail: strings.Join(plan.Order, ",")})
 	var started []string
-	for _, id := range plan.Order {
+	for i, id := range plan.Order {
+		// 逆料流逐级就绪：放行本级之前，上一级（order 中先启动的下游邻接）
+		// 必须已经达到 running（就绪）。上一级未就绪时严禁放行本级，否则皮带
+		// 带料启动会造成堵料。
+		if i > 0 {
+			if err := d.gatePreviousReady(plan.Order[i-1], id); err != nil {
+				d.abortDispatch(started, id, err)
+				return err
+			}
+		}
 		d.mu.Lock()
 		d.state = model.SeqStageRun
 		d.mu.Unlock()
@@ -146,7 +155,9 @@ func (d *Dispatcher) validateOrder(plan *Plan) error {
 			return err
 		}
 	}
-	_ = IsValidReverseOrder(plan.Line, plan.Order)
+	if !IsValidReverseOrder(plan.Line, plan.Order) {
+		return fmt.Errorf("start order %v is not a valid reverse flow of line %v", plan.Order, plan.Line)
+	}
 	return nil
 }
 
@@ -163,6 +174,30 @@ func (d *Dispatcher) waitRunning(id string) error {
 		}
 		if time.Now().After(deadline) {
 			return fmt.Errorf("belt %s did not reach running within %s (state=%s)", id, d.confirmTimeout, st.State)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// gatePreviousReady enforces the reverse-flow startup invariant: the previous
+// level (上一级, the downstream neighbour released earlier in the order) must
+// be running (就绪) before the current level (本级) is released. It waits up to
+// confirmTimeout for the previous level to reach running; if it never does,
+// the current level is not released and dispatch aborts, preventing a belt
+// from starting under load and jamming (堵料).
+func (d *Dispatcher) gatePreviousReady(prev, cur string) error {
+	started := time.Now()
+	deadline := started.Add(d.confirmTimeout)
+	for {
+		st, err := d.belts.Status(prev)
+		if err != nil {
+			return fmt.Errorf("gate %s: previous %s: %w", cur, prev, err)
+		}
+		if st.State == model.BeltRunning {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("gate %s: previous %s not ready within %s (state=%s)", cur, prev, d.confirmTimeout, st.State)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
