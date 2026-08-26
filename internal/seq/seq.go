@@ -231,6 +231,15 @@ func (d *Dispatcher) EmergencyStop(ids []string) error {
 
 func (d *Dispatcher) AutoStop(ids []string) error {
 	for _, id := range ids {
+		// 巡检工就地操作时，自动联锁让位：就地模式生效的皮带由现场掌控，
+		// 自动策略不再下发停机，避免手动刚启动即被自动停机打断。
+		st, err := d.belts.Status(id)
+		if err != nil {
+			return err
+		}
+		if st.Local {
+			continue
+		}
 		if err := d.belts.Stop(id); err != nil {
 			return err
 		}

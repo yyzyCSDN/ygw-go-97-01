@@ -75,13 +75,29 @@ func (s *Service) ApplySensor(id string, sensorID string, kind model.SensorKind)
 }
 
 func (s *Service) SetLocal(id string, local bool) error {
-	if _, ok := s.store.Get(id); !ok {
+	st, ok := s.store.Get(id)
+	if !ok {
 		return model.BeltNotFound(id)
+	}
+	if st.Local == local {
+		return nil
+	}
+	if err := s.store.Update(id, func(cur *model.BeltStatus) error {
+		cur.Local = local
+		cur.Seq++
+		return nil
+	}); err != nil {
+		return err
 	}
 	action := "remote"
 	if local {
 		action = "local"
 	}
+	// Persist the mode to the store and broadcast the new status so the
+	// dispatcher's views and the console summary reflect it. While local
+	// (field) control is in effect the automatic interlock (AutoStop)
+	// yields to the field operator and does not issue a stop.
+	s.publishState(id, action)
 	s.bus.Publish(event.Event{Kind: event.KindLocalChange, BeltID: id, Action: action})
 	return nil
 }
