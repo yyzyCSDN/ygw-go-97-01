@@ -110,10 +110,12 @@ func (d *Dispatcher) Dispatch(plan *Plan) error {
 		d.state = model.SeqStageRun
 		d.mu.Unlock()
 		if err := d.belts.Start(id); err != nil {
+			d.rollback(started)
 			return err
 		}
 		started = append(started, id)
 		if err := d.waitRunning(id); err != nil {
+			d.rollback(started)
 			return err
 		}
 	}
@@ -122,6 +124,24 @@ func (d *Dispatcher) Dispatch(plan *Plan) error {
 	d.mu.Unlock()
 	d.bus.Publish(event.Event{Kind: event.KindSeqDispatch, Action: "all_run", Detail: plan.LineJoined()})
 	return nil
+}
+
+// rollback stops any belts already started during this dispatch and returns the
+// sequence to idle so the line can be re-dispatched. It is best effort: a stop
+// failure on one belt does not prevent the others from being stopped or the
+// sequence from resetting. Belts are stopped in reverse start order so the
+// upstream feeder is stopped first, avoiding material piling on a stopped
+// downstream belt.
+func (d *Dispatcher) rollback(started []string) {
+	for i := len(started) - 1; i >= 0; i-- {
+		_ = d.belts.Stop(started[i])
+	}
+	d.mu.Lock()
+	d.state = model.SeqIdle
+	d.line = nil
+	d.stoppedLine = false
+	d.mu.Unlock()
+	d.bus.Publish(event.Event{Kind: event.KindSeqDispatch, Action: "rollback", Detail: strings.Join(started, ",")})
 }
 
 func (d *Dispatcher) validateOrder(plan *Plan) error {

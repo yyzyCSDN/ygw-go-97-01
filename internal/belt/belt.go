@@ -153,6 +153,7 @@ func (s *Service) Start(id string) error {
 			return fmt.Errorf("start belt %s: %w", id, err)
 		}
 	case <-time.After(s.startTimeout):
+		s.revertToIdle(id)
 		return fmt.Errorf("start belt %s: ready confirm timeout", id)
 	}
 	if err := s.store.Update(id, func(cur *model.BeltStatus) error {
@@ -175,6 +176,7 @@ func (s *Service) revertToIdle(id string) {
 		cur.Speed = 0
 		return nil
 	})
+	s.publishState(id, "idle")
 }
 
 func (s *Service) Stop(id string) error {
