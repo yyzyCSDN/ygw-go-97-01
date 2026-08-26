@@ -305,29 +305,41 @@ func (d *Dispatcher) LastOrder() []string {
 }
 
 type SensorTable struct {
-	latest model.SensorReport
+	mu   sync.RWMutex
+	byID map[string]model.SensorReport
 }
 
 func NewSensorTable() *SensorTable {
-	return &SensorTable{}
+	return &SensorTable{byID: make(map[string]model.SensorReport)}
 }
 
+// Record stores the latest report for the reporting sensor. Each sensor is
+// kept in its own slot, so concurrent reports arriving from different sensors
+// along the belt line never overwrite one another.
 func (t *SensorTable) Record(rep model.SensorReport) error {
-	t.latest = rep
+	key := rep.SensorID
+	if key == "" {
+		key = rep.BeltID
+	}
+	if key == "" {
+		return nil
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.byID[key] = rep
 	return nil
 }
 
+// Lookup returns the latest report recorded for the given sensor.
 func (t *SensorTable) Lookup(sensorID string) (model.SensorReport, bool) {
-	rep := t.latest
-	if rep.BeltID == "" {
-		return model.SensorReport{}, false
-	}
-	return rep, true
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	rep, ok := t.byID[sensorID]
+	return rep, ok
 }
 
 func (t *SensorTable) Count() int {
-	if t.latest.BeltID == "" {
-		return 0
-	}
-	return 1
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	return len(t.byID)
 }

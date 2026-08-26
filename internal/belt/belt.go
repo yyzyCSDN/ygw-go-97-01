@@ -51,9 +51,10 @@ func (s *Service) ApplySensor(id string, sensorID string, kind model.SensorKind)
 		return model.BeltNotFound(id)
 	}
 	rep := model.SensorReport{
-		BeltID: id,
-		Kind:   kind,
-		At:     time.Now().Unix(),
+		BeltID:   id,
+		SensorID: sensorID,
+		Kind:     kind,
+		At:       time.Now().Unix(),
 	}
 	s.mu.Lock()
 	sink := s.sink
