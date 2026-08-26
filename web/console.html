@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>煤炭皮带运输集控台</title>
+<style>
+body { font-family: "Microsoft YaHei", sans-serif; margin: 20px; background: #f4f6f8; }
+h1 { font-size: 20px; }
+.panel { background: #fff; border: 1px solid #d9dee4; border-radius: 6px; padding: 12px; margin-bottom: 14px; }
+.belt { display: inline-block; margin: 6px 10px 6px 0; padding: 8px 12px; border: 1px solid #c9d1d9; border-radius: 4px; min-width: 130px; }
+.belt .tag { display: block; font-size: 13px; margin-top: 4px; }
+.running { background: #e6f7e6; }
+.stopped { background: #fdecea; }
+button { margin-right: 8px; }
+pre { white-space: pre-wrap; font-size: 12px; }
+</style>
+</head>
+<body>
+<h1>煤炭皮带运输集控台 CoalConveyorControl</h1>
+<div class="panel" id="summary"></div>
+<div class="panel">
+  <button onclick="lineStart()">逆料流启动</button>
+  <button onclick="lineStop()">沿线急停</button>
+  <button onclick="autoStop()">自动停机</button>
+  <button onclick="recover()">恢复</button>
+</div>
+<div class="panel">
+  <label>皮带 <input id="belt" value="b1" size="4"></label>
+  <label>测点 <input id="sensor" value="s1" size="4"></label>
+  <label>状态
+    <select id="kind">
+      <option value="normal">正常</option>
+      <option value="misaligned">跑偏</option>
+      <option value="tearing">撕裂</option>
+    </select>
+  </label>
+  <button onclick="reportSensor()">上报测点</button>
+  <label>就地 <input id="local" type="checkbox"></label>
+  <button onclick="setLocal()">设置就地/远程</button>
+</div>
+<div class="panel">
+  <strong>实时事件</strong>
+  <pre id="events">连接中...</pre>
+</div>
+<script>
+async function api(path, body) {
+  const opts = body === undefined ? {} : {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify(body)
+  };
+  const res = await fetch(path, opts);
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data.error || res.status);
+  }
+  return res.json();
+}
+
+async function refresh() {
+  try {
+    const data = await (await fetch("/api/summary")).json();
+    let html = "<strong>集控概况</strong><br>";
+    html += "线路状态: " + data.LineState + " | 最近序列: " + (data.LastOrder || []).join("&gt;") +
+      " | 急停状态: " + data.TripState + (data.LineStopped ? "(已急停)" : "") +
+      " | 测点上报: " + data.SensorCount +
+      " | 告警数: " + data.AlarmCount + "(关键 " + data.CriticalAlarms + ")" +
+      " | 运行记录: " + data.RecordCount +
+      " | 记录序号: " + data.RecordSeq + " | 记录句柄: " + data.OpenRecordHandles + "<br>";
+    for (const b of data.Belts) {
+      const cls = b.State === "running" ? "running" : (b.State === "stopped" ? "stopped" : "");
+      const healthy = data.Healthy && data.Healthy[b.ID] ? "健康" : "异常";
+      html += '<span class="belt ' + cls + '">' + b.ID + ' <b>' + b.State + '</b>' +
+        '<span class="tag">速度 ' + b.Speed + ' | ' + healthy + ' | 就地 ' + (b.Local ? "是" : "否") +
+        ' | 急停 ' + (b.Tripped ? "是" : "否") + ' | seq ' + b.Seq + '</span></span>';
+    }
+    document.getElementById("summary").innerHTML = html;
+  } catch (err) {
+    document.getElementById("summary").textContent = "刷新失败: " + err.message;
+  }
+}
+
+async function lineStart() {
+  try {
+    await api("/api/line/start", {line: ["b1", "b2", "b3"]});
+    refresh();
+  } catch (err) { alert(err.message); }
+}
+
+async function lineStop() {
+  try {
+    await api("/api/line/stop", {ids: ["b1", "b2", "b3"]});
+    refresh();
+  } catch (err) { alert(err.message); }
+}
+
+async function autoStop() {
+  try {
+    await api("/api/line/autostop", {ids: ["b1", "b2", "b3"]});
+    refresh();
+  } catch (err) { alert(err.message); }
+}
+
+async function recover() {
+  try {
+    await api("/api/recover", {ids: ["b1", "b2", "b3"]});
+    refresh();
+  } catch (err) { alert(err.message); }
+}
+
+async function reportSensor() {
+  try {
+    await api("/api/sensors/report", {
+      belt_id: document.getElementById("belt").value,
+      sensor_id: document.getElementById("sensor").value,
+      kind: document.getElementById("kind").value
+    });
+    refresh();
+  } catch (err) { alert(err.message); }
+}
+
+async function setLocal() {
+  try {
+    await api("/api/belts/local", {
+      id: document.getElementById("belt").value,
+      local: document.getElementById("local").checked
+    });
+    refresh();
+  } catch (err) { alert(err.message); }
+}
+
+const source = new EventSource("/ws/console");
+source.onmessage = function (event) {
+  const box = document.getElementById("events");
+  const text = box.textContent === "连接中..." ? "" : box.textContent + "\n";
+  box.textContent = text + event.data;
+  if (box.textContent.split("\n").length > 100) {
+    const lines = box.textContent.split("\n");
+    box.textContent = lines.slice(lines.length - 100).join("\n");
+  }
+};
+source.onerror = function () {
+  document.getElementById("events").textContent = "事件连接中断，浏览器会自动重连。";
+};
+refresh();
+setInterval(refresh, 3000);
+</script>
+</body>
+</html>
