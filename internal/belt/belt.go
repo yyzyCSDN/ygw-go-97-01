@@ -294,6 +294,7 @@ func (s *Service) publishState(id string, action string) {
 			BeltID: id,
 			Action: action,
 			Seq:    st.Seq,
+			Status: st.Clone(),
 		})
 	}
 }

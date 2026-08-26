@@ -53,9 +53,6 @@ func NewDispatcher(belts *belt.Service, bus *event.Bus, confirmTimeout time.Dura
 }
 
 func (d *Dispatcher) refreshView(ev event.Event) {
-	if ev.Action != "running" {
-		return
-	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.views[ev.BeltID] = ev.Status
